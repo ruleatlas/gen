@@ -88,6 +88,46 @@ func TestBuildAndIdempotentRebuild(t *testing.T) {
 	}
 }
 
+func TestBuildSingboxArtifacts(t *testing.T) {
+	root := setupRepo(t)
+	opts := testOptions(root)
+	opts.Platforms = []string{"singbox"}
+	builder, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := builder.Build(context.Background(), []string{"S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Sets[0].Files) != 2 {
+		t.Fatalf("files = %v", report.Sets[0].Files)
+	}
+	dir := filepath.Join(root, "out", "singbox", "S")
+	if _, err := os.Stat(filepath.Join(dir, "S.json")); err != nil {
+		t.Fatalf("missing json: %v", err)
+	}
+	srsContent, err := os.ReadFile(filepath.Join(dir, "S.srs"))
+	if err != nil {
+		t.Fatalf("missing srs: %v", err)
+	}
+	if !strings.HasPrefix(string(srsContent), "SRS") {
+		t.Fatalf("srs magic missing: % x", srsContent[:4])
+	}
+
+	builder2, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := builder2.Build(context.Background(), []string{"S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Sets[0].Files) != 0 || len(second.Sets[0].KeptOld) != 0 {
+		t.Fatalf("rebuild wrote %v, kept old %v", second.Sets[0].Files, second.Sets[0].KeptOld)
+	}
+}
+
 func TestVolumeGuardKeepsOldFile(t *testing.T) {
 	root := setupRepo(t)
 	if _, err := New(testOptions(root)); err != nil {

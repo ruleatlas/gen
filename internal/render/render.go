@@ -65,6 +65,7 @@ var platforms = []Renderer{
 	loonRenderer{},
 	quantumultXRenderer{},
 	adGuardRenderer{},
+	singboxRenderer{},
 }
 
 // Platforms returns all built-in renderers in stable order.

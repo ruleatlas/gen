@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,6 +210,119 @@ func TestAdGuardRenderer(t *testing.T) {
 	}
 }
 
+func TestSingboxRenderer(t *testing.T) {
+	res, err := (singboxRenderer{}).Render(testSet(), options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Dropped) != 4 {
+		t.Fatalf("dropped = %+v", res.Dropped)
+	}
+	document, ok := fileByPath(res.Outputs, "Test.json")
+	if !ok {
+		t.Fatal("missing Test.json")
+	}
+	srsOutput, ok := fileByPath(res.Outputs, "Test.srs")
+	if !ok {
+		t.Fatal("missing Test.srs")
+	}
+	content := string(document.Content)
+	for _, want := range []string{
+		"\"version\": 2",
+		"\"domain\": [",
+		"\"api.example.com\"",
+		"\"domain_suffix\": [",
+		"\"cn\"",
+		"\"example.com\"",
+		"\"domain_keyword\": [",
+		"\"google\"",
+		"\"ip_cidr\": [",
+		"\"1.2.3.0/24\"",
+		"\"2001:db8::/32\"",
+		"\"process_name\": [",
+		"\"Foo\"",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("json missing %q:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "no-resolve") {
+		t.Error("sing-box json must not contain no-resolve")
+	}
+	if !bytes.HasPrefix(srsOutput.Content, []byte("SRS")) {
+		t.Error("srs missing magic bytes")
+	}
+	if srsOutput.Content[3] != 2 {
+		t.Errorf("srs version = %d", srsOutput.Content[3])
+	}
+	if err := verify.SelfCheck("singbox", document.Content, document.Rules); err != nil {
+		t.Fatalf("json self-check: %v", err)
+	}
+	if err := verify.SelfCheck("singbox-srs", srsOutput.Content, srsOutput.Rules); err != nil {
+		t.Fatalf("srs self-check: %v", err)
+	}
+
+	again, err := (singboxRenderer{}).Render(testSet(), options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range res.Outputs {
+		if !bytes.Equal(res.Outputs[i].Content, again.Outputs[i].Content) {
+			t.Errorf("%s is not deterministic", res.Outputs[i].Path)
+		}
+	}
+}
+
+func TestSingboxDedupesIPVariants(t *testing.T) {
+	set := ir.New("Dup")
+	set.Add(ir.Rule{Type: ir.TypeIPCIDR, Value: "1.2.3.0/24"})
+	set.Add(ir.Rule{Type: ir.TypeIPCIDR, Value: "1.2.3.0/24", NoResolve: true})
+	res, err := (singboxRenderer{}).Render(set, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(res.Outputs[0].Content), "1.2.3.0/24"); n != 1 {
+		t.Errorf("json contains %d ip entries", n)
+	}
+	if err := verify.SelfCheck("singbox", res.Outputs[0].Content, res.Outputs[0].Rules); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSingboxSRSRepresentedRules(t *testing.T) {
+	set := ir.New("Overlap")
+	for _, r := range []ir.Rule{
+		{Type: ir.TypeDomain, Value: "a.com"},
+		{Type: ir.TypeIPCIDR, Value: "51.89.0.0/16"},
+		{Type: ir.TypeIPCIDR, Value: "51.89.187.141/32"},
+		{Type: ir.TypeIPCIDR, Value: "192.168.0.0/24"},
+		{Type: ir.TypeIPCIDR, Value: "192.168.1.0/24"},
+	} {
+		set.Add(r)
+	}
+	res, err := (singboxRenderer{}).Render(set, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, ok := fileByPath(res.Outputs, "Test.json")
+	if !ok {
+		t.Fatal("missing Test.json")
+	}
+	binaryOut, ok := fileByPath(res.Outputs, "Test.srs")
+	if !ok {
+		t.Fatal("missing Test.srs")
+	}
+	if !strings.Contains(string(document.Content), "51.89.187.141/32") {
+		t.Error("json should keep the exact prefix")
+	}
+	if err := verify.SelfCheck("singbox", document.Content, document.Rules); err != nil {
+		t.Fatalf("json self-check: %v", err)
+	}
+	if err := verify.SelfCheck("singbox-srs", binaryOut.Content, binaryOut.Rules); err != nil {
+		t.Fatalf("srs self-check: %v", err)
+	}
+}
+
 func TestWriteIfChanged(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.list")
@@ -242,6 +356,20 @@ func TestWriteIfChanged(t *testing.T) {
 	wrote, err = WriteIfChanged(path, reorderedAgain)
 	if err != nil || wrote {
 		t.Fatalf("order-only change wrote: %v %v", wrote, err)
+	}
+}
+
+func TestWriteIfChangedBinary(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.srs")
+	first := []byte("SRS\x02\n# not a comment\n")
+	if wrote, err := WriteIfChanged(path, first); err != nil || !wrote {
+		t.Fatalf("first write: %v %v", wrote, err)
+	}
+	// Same line-shaped entries but different bytes: must still rewrite.
+	second := []byte("SRS\x02\n# not a comment\n\x00")
+	if wrote, err := WriteIfChanged(path, second); err != nil || !wrote {
+		t.Fatalf("binary rewrite skipped: %v %v", wrote, err)
 	}
 }
 

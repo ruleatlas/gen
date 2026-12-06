@@ -1,9 +1,14 @@
 package verify
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/ruleatlas/gen/internal/ir"
+	"github.com/sagernet/sing-box/common/srs"
+	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/json/badoption"
 )
 
 func TestSizeGuard(t *testing.T) {
@@ -70,5 +75,50 @@ func TestSelfCheckDomainAndAdguard(t *testing.T) {
 	adContent := []byte("! TOTAL: 2\n||example.com^\n||api.example.com^\n")
 	if err := SelfCheck("adguard", adContent, want); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSelfCheckSingbox(t *testing.T) {
+	want := []ir.Rule{
+		{Type: ir.TypeDomain, Value: "a.com"},
+		{Type: ir.TypeDomainSuffix, Value: "b.com"},
+		{Type: ir.TypeDomainKeyword, Value: "kw"},
+		{Type: ir.TypeIPCIDR, Value: "1.2.3.0/24"},
+		{Type: ir.TypeIPCIDR6, Value: "2001:db8::/32"},
+		{Type: ir.TypeProcessName, Value: "Foo"},
+	}
+	jsonContent := []byte(`{
+  "version": 2,
+  "rules": [
+    {"domain": ["a.com"]},
+    {"domain_suffix": ["b.com"]},
+    {"domain_keyword": ["kw"]},
+    {"ip_cidr": ["1.2.3.0/24", "2001:db8::/32"]},
+    {"process_name": ["Foo"]}
+  ]
+}
+`)
+	if err := SelfCheck("singbox", jsonContent, want); err != nil {
+		t.Fatalf("json self-check: %v", err)
+	}
+
+	plain := option.PlainRuleSet{Rules: []option.HeadlessRule{
+		{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultHeadlessRule{
+			Domain:        badoption.Listable[string]{"a.com"},
+			DomainSuffix:  badoption.Listable[string]{"b.com"},
+			DomainKeyword: badoption.Listable[string]{"kw"},
+			IPCIDR:        badoption.Listable[string]{"1.2.3.0/24", "2001:db8::/32"},
+			ProcessName:   badoption.Listable[string]{"Foo"},
+		}},
+	}}
+	var buf bytes.Buffer
+	if err := srs.Write(&buf, plain, C.RuleSetVersion2); err != nil {
+		t.Fatal(err)
+	}
+	if err := SelfCheck("singbox-srs", buf.Bytes(), want); err != nil {
+		t.Fatalf("srs self-check: %v", err)
+	}
+	if err := SelfCheck("singbox-srs", buf.Bytes(), append(want, ir.Rule{Type: ir.TypeDomain, Value: "missing.com"})); err == nil {
+		t.Fatal("missing rule not detected")
 	}
 }

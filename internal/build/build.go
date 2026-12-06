@@ -401,6 +401,11 @@ func artifactKind(platform, path string) string {
 		return "surge"
 	case "quantumultx":
 		return "qx"
+	case "singbox":
+		if strings.HasSuffix(path, ".srs") {
+			return "singbox-srs"
+		}
+		return "singbox"
 	default:
 		return platform
 	}

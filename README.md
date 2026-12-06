@@ -12,7 +12,7 @@ rules/rules/*.list   ─┘                                        │
                                           normalize ─> compose(include/exclude)
                                                               │
                                                               ▼
-                                    subsume(后缀收敛) ─> verify(守卫) ─> render(5 平台)
+                                    subsume(后缀收敛) ─> verify(守卫) ─> render(6 平台)
 ```
 
 | 包 | 职责 |
@@ -23,7 +23,7 @@ rules/rules/*.list   ─┘                                        │
 | `internal/subsume` | `O(n × labels)` 的精确域名与后缀收敛 |
 | `internal/compose` | include / exclude 有向图展开、环检测、来源追踪 |
 | `internal/fetch` | 并发下载、内容寻址缓存、重试、过期回退 |
-| `internal/render` | Surge 五变体、Clash、Loon、Quantumult X、AdGuard |
+| `internal/render` | Surge 五变体、Clash、Loon、Quantumult X、AdGuard、sing-box |
 | `internal/verify` | 幂等、体积守卫、召回率、格式自检 |
 | `internal/build` | 流水线编排 |
 
@@ -81,6 +81,8 @@ ruleg build --rules-dir ../rules --out ../rules-out
 | `<Name>_All.list` | 全量 | 带 `no-resolve` |
 | `<Name>_All_Resolve.list` | 全量 | 不带 `no-resolve` |
 | `<Name>_Domain.list` | 仅域名，`.example.com` | — |
+| `<Name>.json` | sing-box 源规则集 | 无 `no-resolve` 概念 |
+| `<Name>.srs` | sing-box 二进制规则集（同 `rule-set compile`） | 无 `no-resolve` 概念 |
 
 `_Resolve` 统一表示「允许客户端做 DNS 解析」，`_All` 表示「包含全部域名类型」。
 

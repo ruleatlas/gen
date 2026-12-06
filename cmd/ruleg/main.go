@@ -55,7 +55,7 @@ Build flags:
   --rules-dir DIR    data repository root (default ".")
   --out DIR          output repository (default "<rules-dir>/../rules-out")
   --set NAME         build one set (repeatable)
-  --platform NAME    surge|clash|loon|quantumultx|adguard (repeatable)
+  --platform NAME    surge|clash|loon|quantumultx|adguard|singbox (repeatable)
   --dry-run          render and validate without writing
   --author NAME      header author (default "ruleatlas")
   --repo-url URL     header repository URL

@@ -42,7 +42,8 @@ func Recall(oldKeys, newKeys map[ir.Key]struct{}) float64 {
 const RecallThreshold = 0.90
 
 // ParseEntries parses a rendered artifact back into rules.
-// kind is one of: surge, surge-domain, clash, loon, qx, adguard.
+// kind is one of: surge, surge-domain, clash, loon, qx, adguard, singbox,
+// singbox-srs.
 func ParseEntries(kind string, content []byte) ([]ir.Rule, error) {
 	switch kind {
 	case "surge", "loon":
@@ -53,6 +54,10 @@ func ParseEntries(kind string, content []byte) ([]ir.Rule, error) {
 		return itemsToRules(parse.ParseClashYAML(string(content))), nil
 	case "adguard":
 		return itemsToRules(parse.ParseAdblock(string(content))), nil
+	case "singbox":
+		return parseSingboxJSON(content)
+	case "singbox-srs":
+		return parseSingboxSRS(content)
 	case "surge-domain":
 		return parseDomainList(content), nil
 	default:

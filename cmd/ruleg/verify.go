@@ -23,7 +23,7 @@ func runVerify(args []string) error {
 		return fmt.Errorf("artifact directory %q not found", *outDir)
 	}
 
-	platforms := []string{"surge", "clash", "loon", "qx", "adguard"}
+	platforms := []string{"surge", "clash", "loon", "qx", "adguard", "singbox"}
 	type fileCheck struct {
 		path   string
 		rules  int
@@ -67,10 +67,12 @@ func runVerify(args []string) error {
 					check.issues = append(check.issues, err.Error())
 					hardFailure = true
 				}
-				check.issues = append(check.issues, formatIssues(content)...)
-				if total, ok := headerTotal(content); ok && total != len(rules) {
-					check.issues = append(check.issues, fmt.Sprintf("header TOTAL=%d but parsed %d rules", total, len(rules)))
-					hardFailure = true
+				if !isBinaryArtifact(content) {
+					check.issues = append(check.issues, formatIssues(content)...)
+					if total, ok := headerTotal(content); ok && total != len(rules) {
+						check.issues = append(check.issues, fmt.Sprintf("header TOTAL=%d but parsed %d rules", total, len(rules)))
+						hardFailure = true
+					}
 				}
 				checks = append(checks, check)
 			}
@@ -109,9 +111,19 @@ func artifactKindForVerify(platform, name string) string {
 		return "surge"
 	case "quantumultx", "qx":
 		return "qx"
+	case "singbox":
+		if strings.HasSuffix(name, ".srs") {
+			return "singbox-srs"
+		}
+		return "singbox"
 	default:
 		return platform
 	}
+}
+
+// isBinaryArtifact reports whether the file is a compiled sing-box rule-set.
+func isBinaryArtifact(content []byte) bool {
+	return bytes.HasPrefix(content, []byte("SRS"))
 }
 
 func headerTotal(content []byte) (int, bool) {

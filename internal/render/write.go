@@ -16,7 +16,8 @@ func WriteIfChanged(path string, content []byte) (bool, error) {
 		if bytes.Equal(existing, content) {
 			return false, nil
 		}
-		if sameEntries(existing, content) {
+		// Line-oriented comparison only makes sense for text artifacts.
+		if !isBinary(existing) && !isBinary(content) && sameEntries(existing, content) {
 			return false, nil
 		}
 	} else if !os.IsNotExist(err) {
@@ -48,6 +49,11 @@ func WriteIfChanged(path string, content []byte) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// isBinary reports whether data is a compiled artifact rather than text.
+func isBinary(data []byte) bool {
+	return bytes.HasPrefix(data, []byte("SRS")) || bytes.IndexByte(data, 0) >= 0
 }
 
 // sameEntries compares the non-comment entry sets of two files.
