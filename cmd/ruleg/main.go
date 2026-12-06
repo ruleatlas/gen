@@ -37,6 +37,8 @@ func run(args []string) error {
 		return runVerify(args[1:])
 	case "explain":
 		return runExplain(args[1:])
+	case "match":
+		return runMatch(args[1:])
 	default:
 		return fmt.Errorf("unknown command %q (try ruleg --help)", args[0])
 	}
@@ -50,6 +52,7 @@ Usage:
   ruleg check-sources [flags]   check upstream source health
   ruleg verify [flags]          verify generated artifacts in place
   ruleg explain [flags]         explain where a rule comes from
+  ruleg match [flags]           audit a Surge config against generated artifacts
 
 Build flags:
   --rules-dir DIR    data repository root (default ".")
@@ -60,11 +63,22 @@ Build flags:
   --author NAME      header author (default "ruleatlas")
   --repo-url URL     header repository URL
   --policy NAME      Quantumult X policy column (default "Proxy")
+  --base-url URL     artifact base URL used in generated README files
   --vendor DIR       submodule vendor directory (default "<rules-dir>/vendor")
   --cache DIR        source cache directory
   --cache-ttl DUR    cache TTL (default 6h, 0 forces refresh)
   --workers N        concurrent downloads (default 16)
   --now TIME         fixed RFC3339 timestamp for reproducible output
+
+Match flags:
+  --config FILE      Surge config or reference list (default "-" for stdin)
+  --out DIR          artifact directory (default "../rules-out")
+  --platform NAME    artifact platform (default "surge")
+  --json             emit JSON
+  --strict           fail on warnings such as unpaired rule sets
+  --emit             print a recommended Surge [Rule] snippet
+  --policy NAME      default policy for emitted rules (default "Proxy")
+  --base-url URL     artifact base URL for emitted rules
 `)
 }
 

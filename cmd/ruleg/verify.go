@@ -52,7 +52,7 @@ func runVerify(args []string) error {
 			}
 			sort.Slice(files, func(i, j int) bool { return files[i].Name() < files[j].Name() })
 			for _, file := range files {
-				if file.IsDir() {
+				if file.IsDir() || strings.EqualFold(file.Name(), "README.md") {
 					continue
 				}
 				path := filepath.Join(setDir, file.Name())

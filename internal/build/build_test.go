@@ -71,6 +71,17 @@ func TestBuildAndIdempotentRebuild(t *testing.T) {
 	if !strings.Contains(string(content), "USER-AGENT,Foo*") {
 		t.Fatalf(".list content:\n%s", content)
 	}
+	readmePath := filepath.Join(root, "out", "surge", "S", "README.md")
+	readmeContent, err := os.ReadFile(readmePath)
+	if err != nil {
+		t.Fatalf("missing readme: %v", err)
+	}
+	if !strings.Contains(string(readmeContent), "RULE-SET,https://raw.githubusercontent.com/ruleatlas/rules-out/master/surge/S/S.list,Proxy") {
+		t.Fatalf("readme does not recommend the paired list:\n%s", readmeContent)
+	}
+	if _, err := os.Stat(filepath.Join(root, "out", "surge", "README.md")); err != nil {
+		t.Fatalf("missing platform readme: %v", err)
+	}
 
 	builder2, err := New(testOptions(root))
 	if err != nil {
@@ -85,6 +96,90 @@ func TestBuildAndIdempotentRebuild(t *testing.T) {
 	}
 	if len(second.Sets[0].KeptOld) != 0 {
 		t.Fatalf("clean rebuild was guarded: %v", second.Sets[0].KeptOld)
+	}
+	rebuildReadme, err := os.ReadFile(readmePath)
+	if err != nil {
+		t.Fatalf("readme disappeared on rebuild: %v", err)
+	}
+	if string(rebuildReadme) != string(readmeContent) {
+		t.Fatal("rebuild changed the generated README")
+	}
+}
+
+func TestEmptyVariantsNotEmitted(t *testing.T) {
+	root := setupRepo(t)
+	if err := os.WriteFile(filepath.Join(root, "rules", "Dom.list"), []byte("DOMAIN,api.d.com\nDOMAIN-SUFFIX,d.com\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sets", "D.yaml"), []byte("name: D\ninclude: [Dom]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A header-only artifact from an earlier build must be cleaned up.
+	stale := filepath.Join(root, "out", "surge", "D", "D.list")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("# NAME: D\n# TOTAL: 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	builder, err := New(testOptions(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := builder.Build(context.Background(), []string{"D"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := report.Sets[0]
+	if set.Skipped != 2 {
+		t.Fatalf("skipped = %d, want 2", set.Skipped)
+	}
+	if len(set.Files) != 3 {
+		t.Fatalf("files = %v", set.Files)
+	}
+	dir := filepath.Join(root, "out", "surge", "D")
+	for _, name := range []string{"D.list", "D_Resolve.list"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s should not be emitted", name)
+		}
+	}
+	for _, name := range []string{"D_All.list", "D_All_Resolve.list", "D_Domain.list"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("missing %s: %v", name, err)
+		}
+	}
+}
+
+func TestEmptyVariantKeepsGuardedOldFile(t *testing.T) {
+	root := setupRepo(t)
+	builder, err := New(testOptions(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := builder.Build(context.Background(), []string{"S"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "rules", "A.list"), []byte("DOMAIN-SUFFIX,a.com\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	builder2, err := New(testOptions(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := builder2.Build(context.Background(), []string{"S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Sets[0].KeptOld) == 0 {
+		t.Fatal("guard did not preserve the old non-empty artifact")
+	}
+	content, err := os.ReadFile(filepath.Join(root, "out", "surge", "S", "S.list"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "USER-AGENT,Foo*") {
+		t.Fatalf("guarded content lost:\n%s", content)
 	}
 }
 

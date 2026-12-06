@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ruleatlas/gen/internal/build"
+	"github.com/ruleatlas/gen/internal/readme"
 )
 
 func runBuild(args []string) error {
@@ -20,6 +21,7 @@ func runBuild(args []string) error {
 		author    = fs.String("author", "ruleatlas", "header author")
 		repoURL   = fs.String("repo-url", "https://github.com/ruleatlas/rules", "header repository URL")
 		policy    = fs.String("policy", "Proxy", "Quantumult X policy column")
+		baseURL   = fs.String("base-url", readme.DefaultBaseURL, "artifact base URL used in generated README files")
 		cacheDir  = fs.String("cache", "", "source cache directory")
 		vendorDir = fs.String("vendor", "", "submodule vendor directory")
 		cacheTTL  = fs.Duration("cache-ttl", 6*time.Hour, "source cache TTL")
@@ -49,6 +51,7 @@ func runBuild(args []string) error {
 		Author:    *author,
 		RepoURL:   *repoURL,
 		Policy:    *policy,
+		BaseURL:   *baseURL,
 		Workers:   *workers,
 		CacheTTL:  *cacheTTL,
 		Now:       now,
@@ -77,11 +80,11 @@ func parseNow(value string) (time.Time, error) {
 
 func printBuildReport(report *build.Report, dryRun bool) {
 	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "SET\tRAW\tFINAL\tDOMAIN-DROPPED\tSUFFIX-DROPPED\tFILES\tKEPT-OLD")
+	fmt.Fprintln(w, "SET\tRAW\tFINAL\tDOMAIN-DROPPED\tSUFFIX-DROPPED\tFILES\tSKIPPED\tKEPT-OLD")
 	for _, set := range report.Sets {
-		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%d\t%d\n",
+		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n",
 			set.Name, set.RawEntries, set.FinalEntries,
-			set.DomainDropped, set.SuffixDropped, len(set.Files), len(set.KeptOld))
+			set.DomainDropped, set.SuffixDropped, len(set.Files), set.Skipped, len(set.KeptOld))
 	}
 	w.Flush()
 

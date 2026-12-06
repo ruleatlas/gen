@@ -16,6 +16,7 @@ import (
 	"github.com/ruleatlas/gen/internal/fetch"
 	"github.com/ruleatlas/gen/internal/ir"
 	"github.com/ruleatlas/gen/internal/normalize"
+	"github.com/ruleatlas/gen/internal/readme"
 	"github.com/ruleatlas/gen/internal/render"
 	"github.com/ruleatlas/gen/internal/subsume"
 	"github.com/ruleatlas/gen/internal/verify"
@@ -36,6 +37,7 @@ type Options struct {
 	Author     string
 	RepoURL    string
 	Policy     string
+	BaseURL    string
 	Workers    int
 	CacheTTL   time.Duration
 	Now        time.Time
@@ -80,6 +82,9 @@ func (o *Options) setDefaults() {
 	if o.Policy == "" {
 		o.Policy = "Proxy"
 	}
+	if o.BaseURL == "" {
+		o.BaseURL = readme.DefaultBaseURL
+	}
 }
 
 // SetReport summarizes one built set.
@@ -91,6 +96,7 @@ type SetReport struct {
 	SuffixDropped int
 	Files         []string
 	KeptOld       []string
+	Skipped       int // header-only artifacts not emitted
 }
 
 // DroppedRule records a rule a platform could not express.
@@ -277,6 +283,21 @@ func (b *Builder) Build(ctx context.Context, targets []string) (*Report, error) 
 
 	// Phase 3: write. Guards may keep the previous file for a given artifact.
 	for _, art := range pending {
+		if len(art.out.Rules) == 0 {
+			// Header-only artifacts carry no rules; never emit them. If an
+			// earlier build left content behind, the guards still decide:
+			// a non-empty file becoming empty looks like data loss, so it is
+			// preserved; otherwise the stale empty artifact is removed.
+			if b.overwriteBlocked(art.path, art.kind, art.out, art.set.Name) {
+				art.set.KeptOld = append(art.set.KeptOld, art.path)
+			} else if !b.opts.DryRun {
+				if err := os.Remove(art.path); err != nil && !os.IsNotExist(err) {
+					return nil, fmt.Errorf("remove empty artifact %s: %w", art.path, err)
+				}
+			}
+			art.set.Skipped++
+			continue
+		}
 		if b.overwriteBlocked(art.path, art.kind, art.out, art.set.Name) {
 			art.set.KeptOld = append(art.set.KeptOld, art.path)
 			continue
@@ -292,6 +313,14 @@ func (b *Builder) Build(ctx context.Context, targets []string) (*Report, error) 
 		}
 		art.set.Files = append(art.set.Files, art.path)
 	}
+	if !b.opts.DryRun {
+		if err := b.writeReadmes(pending); err != nil {
+			return nil, err
+		}
+		if err := b.writePlatformReadmes(); err != nil {
+			return nil, err
+		}
+	}
 	for _, sr := range setReports {
 		report.Sets = append(report.Sets, *sr)
 	}
@@ -300,10 +329,101 @@ func (b *Builder) Build(ctx context.Context, targets []string) (*Report, error) 
 }
 
 type pendingArtifact struct {
-	set  *SetReport
-	path string
-	kind string
-	out  render.Output
+	set      *SetReport
+	platform string
+	path     string
+	kind     string
+	out      render.Output
+}
+
+// readmeGroup collects every artifact of one set on one platform so the
+// generated README reflects what the directory actually contains.
+type readmeGroup struct {
+	platform string
+	set      string
+	paths    []string
+}
+
+// writeReadmes renders one README per <platform>/<Set>/ directory that still
+// has at least one artifact on disk. A directory whose artifacts all vanished
+// loses its generated README instead of advertising files that do not exist.
+func (b *Builder) writeReadmes(pending []pendingArtifact) error {
+	groups := make(map[[2]string]*readmeGroup)
+	var order [][2]string
+	for _, art := range pending {
+		key := [2]string{art.platform, art.set.Name}
+		group := groups[key]
+		if group == nil {
+			group = &readmeGroup{platform: art.platform, set: art.set.Name}
+			groups[key] = group
+			order = append(order, key)
+		}
+		group.paths = append(group.paths, art.path)
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i][0] != order[j][0] {
+			return order[i][0] < order[j][0]
+		}
+		return order[i][1] < order[j][1]
+	})
+	for _, key := range order {
+		group := groups[key]
+		var files []string
+		for _, path := range group.paths {
+			if _, err := os.Stat(path); err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return fmt.Errorf("stat %s: %w", path, err)
+			}
+			files = append(files, filepath.Base(path))
+		}
+		sort.Strings(files)
+		target, err := safeJoin(b.opts.OutDir, readme.Directory(group.platform), group.set, "README.md")
+		if err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove stale readme %s: %w", target, err)
+			}
+			continue
+		}
+		content, err := readme.Render(readme.Input{
+			Platform: group.platform,
+			Set:      group.set,
+			BaseURL:  b.opts.BaseURL,
+			Policy:   b.opts.Policy,
+			Files:    files,
+		})
+		if err != nil {
+			return fmt.Errorf("render readme for %s/%s: %w", group.platform, group.set, err)
+		}
+		if _, err := render.WriteIfChanged(target, content); err != nil {
+			return fmt.Errorf("write %s: %w", target, err)
+		}
+	}
+	return nil
+}
+
+// writePlatformReadmes renders the generic usage guide at the root of every
+// platform directory that this build targets.
+func (b *Builder) writePlatformReadmes() error {
+	for _, platform := range b.renderers {
+		name := platform.Name()
+		target, err := safeJoin(b.opts.OutDir, readme.Directory(name), "README.md")
+		if err != nil {
+			return err
+		}
+		content, err := readme.PlatformDoc(name, b.opts.BaseURL, b.opts.Policy)
+		if err != nil {
+			return fmt.Errorf("render platform readme for %s: %w", name, err)
+		}
+		if _, err := render.WriteIfChanged(target, content); err != nil {
+			return fmt.Errorf("write %s: %w", target, err)
+		}
+	}
+	return nil
 }
 
 func (b *Builder) preparePlatform(set *ir.RuleSet, platform render.Renderer, sr *SetReport, report *Report) ([]pendingArtifact, error) {
@@ -328,7 +448,7 @@ func (b *Builder) preparePlatform(set *ir.RuleSet, platform render.Renderer, sr 
 		report.Dropped = append(report.Dropped, DroppedRule{Platform: platform.Name(), Rule: rule})
 	}
 
-	dir := platformDirectory(platform.Name())
+	dir := readme.Directory(platform.Name())
 	out := make([]pendingArtifact, 0, len(res.Outputs))
 	for i := range res.Outputs {
 		output := res.Outputs[i]
@@ -340,7 +460,7 @@ func (b *Builder) preparePlatform(set *ir.RuleSet, platform render.Renderer, sr 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, pendingArtifact{set: sr, path: path, kind: kind, out: output})
+		out = append(out, pendingArtifact{set: sr, platform: platform.Name(), path: path, kind: kind, out: output})
 	}
 	return out, nil
 }
@@ -383,13 +503,6 @@ func (b *Builder) overwriteBlocked(path, kind string, out render.Output, setName
 		}
 	}
 	return false
-}
-
-func platformDirectory(name string) string {
-	if name == "quantumultx" {
-		return "qx"
-	}
-	return name
 }
 
 func artifactKind(platform, path string) string {

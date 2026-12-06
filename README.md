@@ -25,6 +25,8 @@ rules/rules/*.list   ─┘                                        │
 | `internal/fetch` | 并发下载、内容寻址缓存、重试、过期回退 |
 | `internal/render` | Surge 五变体、Clash、Loon、Quantumult X、AdGuard、sing-box |
 | `internal/verify` | 幂等、体积守卫、召回率、格式自检 |
+| `internal/readme` | 为每个 `<平台>/<Set>/` 目录生成可直接复制配置的 README |
+| `internal/match` | Surge 配置引用审计：解析 `RULE-SET`/`DOMAIN-SET`、与产物对账、生成推荐片段 |
 | `internal/build` | 流水线编排 |
 
 ## 构建
@@ -57,7 +59,29 @@ ruleg verify --out ../rules-out
 
 # 追踪一条规则的来源
 ruleg explain --rules-dir ../rules --set China --rule baidu.com
+
+# 审计 Surge 配置引用的规则集，与产物对账
+ruleg match --config Surge.conf --out ../rules-out
+
+# 也可以直接喂名字 / URL 列表（stdin 自动识别）
+ruleg match --out ../rules-out < names.txt
+
+# 输出推荐 [Rule] 片段（未配对/变体缺失会按推荐格式修正）
+ruleg match --config Surge.conf --out ../rules-out --emit
 ```
+
+`match` 支持完整 Surge 配置和纯列表两种输入，自动识别。引用里的 URL 只要包含 `<platform>/<Set>/<File>` 路径段就能命中（raw、jsDelivr、镜像站均可）。状态含义：
+
+| 状态 | 含义 |
+| --- | --- |
+| `ok` | 集合和文件都存在 |
+| `missing-set` | 产物里没有这个集合，会给出大小写/相似名建议 |
+| `missing-file` | 集合存在但该变体没生成，会列出可用文件 |
+| `invalid-usage` | `_Domain.list` 配了 `RULE-SET`，或 `DOMAIN-SET` 指向非 `_Domain` 文件 |
+| `unpaired` | 只加载了 `<Name>.list`，没配 `<Name>_Domain.list`，域名规则不会生效 |
+| `external` | 不是该平台的产物引用，默认跳过 |
+
+有 `missing-*` / `invalid-usage` 时返回非零退出码；`--strict` 会把 `unpaired` 也算失败。`--json` 输出机器可读结果。
 
 `--now` 可固定时间戳，便于复现逐字节一致输出。
 
@@ -85,6 +109,20 @@ ruleg build --rules-dir ../rules --out ../rules-out
 | `<Name>.srs` | sing-box 二进制规则集（同 `rule-set compile`） | 无 `no-resolve` 概念 |
 
 `_Resolve` 统一表示「允许客户端做 DNS 解析」，`_All` 表示「包含全部域名类型」。
+
+某个变体没有任何规则时不生成该文件（例如纯域名集的 `<Name>.list` / `<Name>_Resolve.list`）。重新构建时，输出目录里遗留的旧空文件会被删除；若旧文件非空而本次变空，体积/召回守卫会保留旧文件并计入 `kept-old`。
+
+## 目录 README
+
+每个 `<out>/<平台>/<Set>/` 目录会生成一份 `README.md`，内容完全由本次实际写出的文件决定：
+
+- 列出该平台所有变体以及「已生成 / 未生成」，避免再去翻目录确认文件是否存在；
+- 给出该平台对应语法的可复制配置（Surge 的 `RULE-SET` + `DOMAIN-SET` 配对、Clash 的 `rule-providers`、Loon、Quantumult X、AdGuard、sing-box 等）；
+- 说明该平台的限制，例如被丢弃的规则类型和 `no-resolve` 行为。
+
+平台根目录 `<out>/<平台>/README.md` 另有一份通用说明，直接列出该平台的配置方法（如 Surge 的两种写法、sing-box 的 `.srs` / `.json`），用 `<Name>` 占位规则集名。
+
+订阅地址默认使用 `https://raw.githubusercontent.com/ruleatlas/rules-out/master`，fork 或自建产物仓库时可用 `--base-url` 覆盖。目录内所有产物都消失时会删除遗留 README；`--dry-run` 不写任何 README。
 
 ## 关键约束
 
